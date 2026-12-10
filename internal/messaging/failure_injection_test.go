@@ -27,9 +27,11 @@ type fakeStore struct {
 	inserts   int
 	pings     int
 	stored    []string
+	types     []string
+	payloads  []string
 }
 
-func (f *fakeStore) InsertEvent(_ context.Context, id, _ string, _ json.RawMessage) error {
+func (f *fakeStore) InsertEvent(_ context.Context, id, eventType string, payload json.RawMessage) error {
 	f.inserts++
 	if f.insertErr != nil {
 		if err := f.insertErr(f.inserts); err != nil {
@@ -37,6 +39,8 @@ func (f *fakeStore) InsertEvent(_ context.Context, id, _ string, _ json.RawMessa
 		}
 	}
 	f.stored = append(f.stored, id)
+	f.types = append(f.types, eventType)
+	f.payloads = append(f.payloads, string(payload))
 	return nil
 }
 

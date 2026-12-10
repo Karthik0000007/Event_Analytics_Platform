@@ -55,3 +55,11 @@ func TestCleanText_RemovesBytesPostgresRejects(t *testing.T) {
 		t.Errorf("NUL or invalid UTF-8 not cleaned: %q", got)
 	}
 }
+
+func TestCleanText_KeepsJapanese(t *testing.T) {
+	for _, s := range []string{"購入", `{"商品":"抹茶ラテ","店舗":"渋谷"}`} {
+		if got := cleanText(s); got != s {
+			t.Errorf("cleanText(%q) = %q, want it unchanged", s, got)
+		}
+	}
+}

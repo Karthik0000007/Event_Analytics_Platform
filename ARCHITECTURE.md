@@ -54,19 +54,23 @@ flowchart LR
 
 ### Ingestion API (`cmd/ingestion_api`)
 
-A chi HTTP server. On start it connects to Postgres, creates the Kafka producer, and serves until `SIGINT`/`SIGTERM`. Shutdown stops new connections, waits up to 10 seconds for in-flight requests, then closes the producer and the database pool.
+A chi HTTP server. On start it checks that `APP_TIMEZONE` is a valid IANA time zone (the binary embeds the zone database, because the Alpine image has none), connects to Postgres, creates the Kafka producer, and serves until `SIGINT`/`SIGTERM`. Shutdown stops new connections, waits up to 10 seconds for in-flight requests, then closes the producer and the database pool.
 
 `POST /v1/events` validation (`internal/api/handlers/event.go`):
 
 | Rule | Response |
 |---|---|
-| Body larger than 64 KB (`http.MaxBytesReader`) | `413` |
-| Not valid JSON, or more than one JSON value | `400` |
-| `event_id` missing or not a UUID | `400` |
-| `event_type` missing, blank, or longer than 64 characters | `400` |
+| Body larger than 64 KB (`http.MaxBytesReader`) | `413` `body_too_large` |
+| Body is not valid UTF-8 (for example Shift_JIS). Checked on the raw bytes, because `json.Decoder` would silently turn them into U+FFFD and the event would be stored as mojibake | `400` `body_not_utf8` |
+| Not valid JSON, or more than one JSON value | `400` `invalid_json`, `multiple_json_values` |
+| `event_id` missing or not a UUID | `400` `event_id_required`, `event_id_invalid` |
+| `event_type` is trimmed and NFKC-normalized first (`ｃｌｉｃｋ` becomes `click`, `ｸﾘｯｸ` becomes `クリック`) | |
+| `event_type` then empty, or longer than 64 characters (counted in characters, not bytes) | `400` `event_type_required`, `event_type_too_long` |
 | `payload` missing or `null` | stored as `{}` |
-| Kafka write fails or takes more than 5 s | `503` |
+| Kafka write fails or takes more than 5 s | `503` `queue_unavailable` |
 | Kafka acknowledged the write | `202` with `event_id` |
+
+Every error body is `{"error": "<English message>", "code": "<stable code>"}`. The dashboard translates known codes.
 
 Middleware: `RequestID` (reads or creates `X-Request-ID`), `Logging` (one JSON line per request with method, path, status and duration), and a permissive CORS header for the Vite dev server.
 
@@ -97,13 +101,13 @@ A thin `database/sql` wrapper with `lib/pq`. Pool: 25 open, 5 idle, 5-minute lif
 |---|---|
 | `InsertEvent` | `INSERT ... ON CONFLICT (event_id) DO NOTHING` |
 | `GetEvents`, `GetEvent` | Paged and filtered event reads |
-| `GetSummary`, `GetTypeCounts`, `GetTimeline` | Analytics |
+| `GetSummary`, `GetTypeCounts`, `GetTimeline` | Analytics. Postgres runs in UTC, so "today" in `GetSummary` is computed as `received_at >= date_trunc('day', now AT TIME ZONE $1) AT TIME ZONE $1` with `$1 = APP_TIMEZONE` (default `Asia/Tokyo`); the summary returns the zone as `timezone`. The hourly timeline needs no zone, because JST is a whole-hour offset from UTC. |
 | `InsertDeadLetter`, `ListDeadLetters` | Dead letters (idempotent on partition and offset) |
 | `Ping` | Readiness and outage detection |
 
 ### Infrastructure (`docker-compose.yml`)
 
-`zookeeper` and `kafka` (with healthchecks), `kafka-init` (creates `events` with 3 partitions and `events.dlq` with 1, then exits), `postgres` (healthcheck with `pg_isready`), `migrate` (golang-migrate applies `migrations/`, then exits), then `api`, `consumer`, `dlq-recorder` and `web`. Containers talk to `kafka:29092` and `postgres:5432`. Kafka auto topic creation is off. All Go services share one multi-stage `Dockerfile` with a `SERVICE` build arg and run as a non-root user.
+`zookeeper` and `kafka` (with healthchecks), `kafka-init` (creates `events` with 3 partitions and `events.dlq` with 1, then exits), `postgres` (healthcheck with `pg_isready`), `migrate` (golang-migrate applies `migrations/`, then exits), then `api`, `consumer`, `dlq-recorder` and `web`. Containers talk to `kafka:29092` and `postgres:5432`. On the host, every port is bound to `127.0.0.1` and can be moved with an environment variable: web `WEB_PORT` (3000), API `API_PORT` (8080), Kafka `KAFKA_PORT` (9093), Postgres `POSTGRES_PORT` (15432; not 5432, so a local Postgres does not block startup). Kafka auto topic creation is off. All Go services share one multi-stage `Dockerfile` with a `SERVICE` build arg and run as a non-root user.
 
 ### Dependencies between packages
 
@@ -284,7 +288,8 @@ Classification order in `Classify`: explicit `ProcessingError`, then SQLSTATE co
 | Area | Status |
 |---|---|
 | Body size | Limited to 64 KB |
-| `event_id` / `event_type` | Validated (UUID, 1 to 64 characters) |
+| `event_id` / `event_type` | Validated (UUID; 1 to 64 characters after NFKC normalization) |
+| Encoding | Body must be UTF-8; anything else is rejected with `400` |
 | Payload | Any JSON, not inspected |
 | SQL | Parameterized queries only; paging values are clamped and passed as parameters |
 | Authentication, rate limiting | **Not implemented.** The API is open |
@@ -308,6 +313,8 @@ React 18 + TypeScript, built by Vite, in `web/`. In Docker, nginx serves `dist/`
 | Analytics | `/analytics` | Timeline (6 h to 7 d), pie and bar charts |
 | Dead Letters | `/dlq` | `GET /v1/dlq` with paging, empty state, refresh every 3 s, click a row to see the original message |
 
+**Languages.** Every visible string is in `web/src/i18n/messages.ts`, in English and Japanese (no library: a React context and a `t(key, vars)` function). The first language is the saved choice, else Japanese if `navigator.language` starts with `ja`; the **EN / 日本語** switch in the header saves the choice in `localStorage` and sets `<html lang>`. Japanese dates use `yyyy/MM/dd HH:mm` and the date-fns `ja` locale (「3分前」). The "Today" card shows the API's time zone, for example `本日 (JST)`. In Japanese, **Send test event** sends `購入` with a Japanese payload. Charts show the top 6 types plus "Other", cut labels to 12 characters (full names in tooltips), and drop pie slice labels above 5 slices. The font stack includes Hiragino, Noto Sans JP, Yu Gothic UI and Meiryo.
+
 The header polls `/healthz` every 30 seconds. "Send bad event" posts a payload containing `\u0000`: valid JSON that the API accepts, but that a JSONB column cannot store (SQLSTATE `22P05`), so it ends up in the DLQ.
 
 ---
@@ -322,4 +329,4 @@ The header polls `/healthz` every 30 seconds. "Send bad event" posts a payload c
 | No DLQ replay | `POST /v1/dlq/{id}/replay` and a dashboard button |
 | No authentication or rate limiting | API keys and a token-bucket limiter |
 | One message at a time per consumer | Batch inserts if throughput becomes a problem |
-| No frontend unit tests | Vitest for the API client and the DLQ page |
+| Few frontend tests (i18n, formatters, chart helpers, Dashboard) | Tests for the Events and DLQ pages |

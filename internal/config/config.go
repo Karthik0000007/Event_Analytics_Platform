@@ -18,6 +18,9 @@ type Config struct {
 
 	DatabaseDSN string
 
+	// AppTimezone decides where "today" starts in the analytics summary.
+	AppTimezone string
+
 	// Retry discipline
 	MaxRetries int
 }
@@ -31,11 +34,12 @@ func Load() *Config {
 		KafkaGroupID:  getEnv("KAFKA_GROUP_ID", "event-consumer-group"),
 		KafkaDLQTopic: getEnv("KAFKA_DLQ_TOPIC", "events.dlq"),
 		MaxRetries:    getEnvInt("MAX_RETRIES", 5),
+		AppTimezone:   getEnv("APP_TIMEZONE", "Asia/Tokyo"),
 		DatabaseDSN: fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable",
 			getEnv("DB_USER", "events_user"),
 			getEnv("DB_PASSWORD", "events_password"),
 			getEnv("DB_HOST", "localhost"),
-			getEnv("DB_PORT", "5432"),
+			getEnv("DB_PORT", "15432"),
 			getEnv("DB_NAME", "events_db"),
 		),
 	}

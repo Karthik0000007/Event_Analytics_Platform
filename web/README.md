@@ -2,6 +2,7 @@
 
 React 18 + TypeScript + Vite dashboard for the Event Analytics Platform.
 It reads from the Go ingestion API (`/v1/...`) and shows events, analytics and dead letters.
+The UI is in English and Japanese (switch in the header; it starts in Japanese when the browser language is Japanese).
 
 ## Run with Docker (recommended)
 
@@ -16,19 +17,22 @@ nginx proxies `/v1`, `/healthz` and `/readyz` to the `api` service.
 
 ## Run for development
 
-The Go API must be running on port 8080 (for example from `docker compose up`).
+Needs Node.js 20 or newer. The Go API must be running on port 8080 (for example from `docker compose up`).
 
 ```bash
 cd web
 npm install
-npm run dev      # http://localhost:3000, proxies API calls to localhost:8080
-npm run build    # type-check and build into dist/
+npm run dev          # http://localhost:3000, proxies API calls to localhost:8080
+npm test -- --run    # Vitest, runs with TZ=Asia/Tokyo
+npm run build        # type-check and build into dist/
 ```
 
 ## Structure
 
 - `src/pages/`: Dashboard, Events, EventDetail, Analytics, DLQ
 - `src/components/`: layout, tables, charts, filters, toast
-- `src/services/api.ts`: typed fetch client for the API
+- `src/i18n/`: English and Japanese messages, `I18nProvider` and the `useT()` hook
+- `src/utils/`: date and number formatters (per language), chart label helpers
+- `src/services/api.ts`: typed fetch client for the API (errors carry the API's `code`)
 - `src/types/`: TypeScript types that mirror the API responses
 - `Dockerfile` and `nginx.conf`: production image (build with node, serve with nginx)

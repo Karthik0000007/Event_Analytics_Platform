@@ -11,19 +11,29 @@ import type {
 
 const BASE = '/v1';
 
-/** Fetch JSON. On an error status, throw the API's {"error": "..."} message. */
+/** An error answer from the API. `code` is stable (for example body_not_utf8); the UI translates it. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly code?: string) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/** Fetch JSON. On an error status, throw an ApiError with the API's {"error", "code"}. */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let message = text || `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
-      const body = JSON.parse(text) as { error?: string };
+      const body = JSON.parse(text) as { error?: string; code?: string };
       if (body.error) message = body.error;
+      code = body.code;
     } catch {
       /* not JSON, keep the raw text */
     }
-    throw new Error(`${message} (HTTP ${res.status})`);
+    throw new ApiError(`${message} (HTTP ${res.status})`, res.status, code);
   }
   return res.json();
 }
@@ -53,7 +63,7 @@ export async function createEvent(data: {
 }): Promise<AcceptedResponse> {
   return request(`${BASE}/events`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
     body: JSON.stringify(data),
   });
 }
@@ -71,8 +81,15 @@ export function newEventId(): string {
 
 const DEMO_TYPES = ['click', 'page_view', 'add_to_cart', 'purchase', 'signup'];
 
-/** Send a valid random event. It should appear on the Events page. */
-export function sendTestEvent(): Promise<AcceptedResponse> {
+/** The Japanese demo event: shows that Japanese text works end to end. */
+export const JA_TEST_EVENT = {
+  event_type: '購入',
+  payload: { 商品: '抹茶ラテ', 店舗: '渋谷', 金額: 580 },
+};
+
+/** Send a valid event. It should appear on the Events page. In Japanese, send 購入 / 抹茶ラテ. */
+export function sendTestEvent(lang: 'en' | 'ja' = 'en'): Promise<AcceptedResponse> {
+  if (lang === 'ja') return createEvent({ event_id: newEventId(), ...JA_TEST_EVENT });
   const type = DEMO_TYPES[Math.floor(Math.random() * DEMO_TYPES.length)];
   return createEvent({
     event_id: newEventId(),

@@ -11,15 +11,17 @@ import (
 )
 
 // QueryHandlers holds read-only handlers backed by the database.
+// TZ is the IANA time zone (for example Asia/Tokyo) in which "today" starts.
 type QueryHandlers struct {
 	DB *storage.DB
+	TZ string
 }
 
 // ListEvents handles GET /v1/events with optional query params:
 //
 //	?type=click&limit=50&offset=0&from=2026-01-01T00:00:00Z&to=2026-02-01T00:00:00Z
 func (q *QueryHandlers) ListEvents(w http.ResponseWriter, r *http.Request) {
-	eventType := r.URL.Query().Get("type")
+	eventType := NormalizeType(r.URL.Query().Get("type"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
@@ -44,7 +46,7 @@ func (q *QueryHandlers) ListEvents(w http.ResponseWriter, r *http.Request) {
 
 	events, total, err := q.DB.GetEvents(r.Context(), eventType, from, to, limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to query events")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to query events")
 		return
 	}
 	if events == nil {
@@ -63,16 +65,16 @@ func (q *QueryHandlers) ListEvents(w http.ResponseWriter, r *http.Request) {
 func (q *QueryHandlers) GetEvent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if uuid.Validate(id) != nil {
-		writeError(w, http.StatusBadRequest, "event id must be a UUID")
+		writeError(w, http.StatusBadRequest, CodeInvalidID, "event id must be a UUID")
 		return
 	}
 	event, err := q.DB.GetEvent(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get event")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to get event")
 		return
 	}
 	if event == nil {
-		writeError(w, http.StatusNotFound, "event not found")
+		writeError(w, http.StatusNotFound, CodeNotFound, "event not found")
 		return
 	}
 
@@ -81,9 +83,9 @@ func (q *QueryHandlers) GetEvent(w http.ResponseWriter, r *http.Request) {
 
 // GetSummary handles GET /v1/analytics/summary
 func (q *QueryHandlers) GetSummary(w http.ResponseWriter, r *http.Request) {
-	summary, err := q.DB.GetSummary(r.Context())
+	summary, err := q.DB.GetSummary(r.Context(), q.TZ)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get summary")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to get summary")
 		return
 	}
 
@@ -94,7 +96,7 @@ func (q *QueryHandlers) GetSummary(w http.ResponseWriter, r *http.Request) {
 func (q *QueryHandlers) GetTypeCounts(w http.ResponseWriter, r *http.Request) {
 	counts, err := q.DB.GetTypeCounts(r.Context())
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get type counts")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to get type counts")
 		return
 	}
 	if counts == nil {
@@ -112,7 +114,7 @@ func (q *QueryHandlers) GetTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	points, err := q.DB.GetTimeline(r.Context(), hours)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to get timeline")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to get timeline")
 		return
 	}
 	if points == nil {

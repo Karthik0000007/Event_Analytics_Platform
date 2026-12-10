@@ -5,15 +5,17 @@ import StatusBadge from '../components/StatusBadge';
 import { fetchDeadLetters } from '../services/api';
 import type { DeadLetter, DeadLetterListResponse } from '../types';
 import { formatDate, truncate } from '../utils/formatters';
+import { useT } from '../i18n';
 
 const PAGE_SIZE = 20;
 const REFRESH_MS = 3000;
 
-function kindBadge(kind: string) {
-  if (kind === 'permanent') return <StatusBadge status="error" label="permanent" />;
-  if (kind === 'transient') return <StatusBadge status="warning" label="transient" />;
-  return <StatusBadge status="info" label={kind || 'unknown'} />;
-}
+const KindBadge: React.FC<{ kind: string }> = ({ kind }) => {
+  const { t } = useT();
+  if (kind === 'permanent') return <StatusBadge status="error" label={t('dlq.permanent')} />;
+  if (kind === 'transient') return <StatusBadge status="warning" label={t('dlq.transient')} />;
+  return <StatusBadge status="info" label={kind || t('dlq.unknown')} />;
+};
 
 /**
  * Dead Letter Queue page.
@@ -22,6 +24,7 @@ function kindBadge(kind: string) {
  * It refreshes every few seconds so new failures appear without a reload.
  */
 const DLQ: React.FC = () => {
+  const { t } = useT();
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<DeadLetterListResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,40 +52,34 @@ const DLQ: React.FC = () => {
   return (
     <div className="page">
       <div className="page-header-row">
-        <h2 className="page-title">Dead Letter Queue</h2>
-        <button className="btn btn--ghost" onClick={load} title="Refresh now">
-          <RefreshCw size={14} /> Refresh
+        <h2 className="page-title">{t('dlq.title')}</h2>
+        <button className="btn btn--ghost" onClick={load} title={t('dlq.refreshNow')}>
+          <RefreshCw size={14} /> {t('dlq.refresh')}
         </button>
       </div>
 
-      <p className="dim mb-4">
-        Messages the consumer could not store. Permanent errors (bad JSON, values Postgres
-        rejects) come here at once. Transient errors come here only after the retry budget is
-        used up while the database is healthy. Refreshes every {REFRESH_MS / 1000} seconds.
-      </p>
+      <p className="dim mb-4">{t('dlq.intro', { seconds: REFRESH_MS / 1000 })}</p>
 
       {error && <div className="error-banner">{error}</div>}
 
       {!data && !error ? (
         <Loading />
       ) : total === 0 ? (
-        <div className="card empty-state">
-          No dead letters yet. Use <strong>Send bad event</strong> on the Events page to create one.
-        </div>
+        <div className="card empty-state">{t('dlq.empty')}</div>
       ) : (
         <>
           <div className="table-info">
-            Showing {data?.dead_letters.length ?? 0} of {total} dead letters
+            {t('dlq.showing', { shown: data?.dead_letters.length ?? 0, total })}
           </div>
           <div className="table-wrapper">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Failed at</th>
-                  <th>Event key</th>
-                  <th>Error kind</th>
-                  <th>Message</th>
-                  <th>Retries</th>
+                  <th>{t('dlq.failedAt')}</th>
+                  <th>{t('dlq.eventKey')}</th>
+                  <th>{t('dlq.errorKind')}</th>
+                  <th>{t('dlq.message')}</th>
+                  <th>{t('dlq.retries')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -101,13 +98,13 @@ const DLQ: React.FC = () => {
           {pages > 1 && (
             <div className="pagination">
               <button className="btn btn--ghost" disabled={page <= 1} onClick={() => setOffset(offset - PAGE_SIZE)}>
-                <ChevronLeft size={16} /> Prev
+                <ChevronLeft size={16} /> {t('common.prev')}
               </button>
               <span className="pagination-info">
-                Page {page} of {pages}
+                {t('common.page', { page, pages })}
               </span>
               <button className="btn btn--ghost" disabled={page >= pages} onClick={() => setOffset(offset + PAGE_SIZE)}>
-                Next <ChevronRight size={16} />
+                {t('common.next')} <ChevronRight size={16} />
               </button>
             </div>
           )}
@@ -123,12 +120,14 @@ interface RowProps {
   onToggle: () => void;
 }
 
-const DeadLetterRow: React.FC<RowProps> = ({ d, open, onToggle }) => (
+const DeadLetterRow: React.FC<RowProps> = ({ d, open, onToggle }) => {
+  const { t, lang } = useT();
+  return (
   <>
-    <tr className="data-table-row" onClick={onToggle} title="Click to see the original message">
-      <td>{formatDate(d.failed_at)}</td>
-      <td className="mono">{d.original_key ? truncate(d.original_key, 13) : '(none)'}</td>
-      <td>{kindBadge(d.error_kind)}</td>
+    <tr className="data-table-row" onClick={onToggle} title={t('dlq.rowHint')}>
+      <td>{formatDate(d.failed_at, lang)}</td>
+      <td className="mono">{d.original_key ? truncate(d.original_key, 13) : t('dlq.none')}</td>
+      <td><KindBadge kind={d.error_kind} /></td>
       <td className="mono dim" title={d.error_message}>
         {truncate(d.error_message, 70)}
       </td>
@@ -138,13 +137,14 @@ const DeadLetterRow: React.FC<RowProps> = ({ d, open, onToggle }) => (
       <tr>
         <td colSpan={5}>
           <div className="dim mb-2">
-            events.dlq partition {d.kafka_partition}, offset {d.kafka_offset}. Original message:
+            {t('dlq.origin', { partition: d.kafka_partition, offset: d.kafka_offset })}
           </div>
-          <pre className="json-viewer">{d.original_value || '(empty)'}</pre>
+          <pre className="json-viewer">{d.original_value || t('dlq.emptyValue')}</pre>
         </td>
       </tr>
     )}
   </>
-);
+  );
+};
 
 export default DLQ;

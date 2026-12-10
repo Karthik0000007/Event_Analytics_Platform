@@ -26,7 +26,7 @@ func (h *DLQHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	letters, total, err := h.Store.ListDeadLetters(r.Context(), limit, offset)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list dead letters")
+		writeError(w, http.StatusInternalServerError, CodeInternal, "failed to list dead letters")
 		return
 	}
 	if letters == nil {

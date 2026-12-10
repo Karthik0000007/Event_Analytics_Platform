@@ -7,15 +7,18 @@ import {
   AlertTriangle,
   Activity,
 } from 'lucide-react';
+import { useT, type MessageKey } from '../i18n';
 
-const links = [
-  { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={18} /> },
-  { to: '/events', label: 'Events', icon: <List size={18} /> },
-  { to: '/analytics', label: 'Analytics', icon: <BarChart3 size={18} /> },
-  { to: '/dlq', label: 'Dead Letters', icon: <AlertTriangle size={18} /> },
+const links: { to: string; label: MessageKey; icon: React.ReactNode }[] = [
+  { to: '/', label: 'nav.dashboard', icon: <LayoutDashboard size={18} /> },
+  { to: '/events', label: 'nav.events', icon: <List size={18} /> },
+  { to: '/analytics', label: 'nav.analytics', icon: <BarChart3 size={18} /> },
+  { to: '/dlq', label: 'nav.dlq', icon: <AlertTriangle size={18} /> },
 ];
 
-const Sidebar: React.FC = () => (
+const Sidebar: React.FC = () => {
+  const { t } = useT();
+  return (
   <aside className="sidebar">
     <div className="sidebar-brand">
       <Activity size={24} />
@@ -32,7 +35,7 @@ const Sidebar: React.FC = () => (
           }
         >
           {link.icon}
-          <span>{link.label}</span>
+          <span>{t(link.label)}</span>
         </NavLink>
       ))}
     </nav>
@@ -40,6 +43,7 @@ const Sidebar: React.FC = () => (
       <span className="sidebar-version">v1.0.0</span>
     </div>
   </aside>
-);
+  );
+};
 
 export default Sidebar;

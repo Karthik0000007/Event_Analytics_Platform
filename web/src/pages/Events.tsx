@@ -5,7 +5,8 @@ import Filters from '../components/Filters';
 import Loading from '../components/Loading';
 import Toast, { useToast } from '../components/Toast';
 import { useApi } from '../hooks/useApi';
-import { fetchEvents, fetchTypeCounts, sendBadEvent, sendTestEvent } from '../services/api';
+import { ApiError, fetchEvents, fetchTypeCounts, sendBadEvent, sendTestEvent } from '../services/api';
+import { errorKey, useT } from '../i18n';
 import type { AcceptedResponse, EventFilters } from '../types';
 
 const PAGE_SIZE = 25;
@@ -19,6 +20,13 @@ const Events: React.FC = () => {
   });
   const [sending, setSending] = useState(false);
   const { toast, show, hide } = useToast();
+  const { t, lang } = useT();
+
+  // A translated message when the API sent a known error code, else the API's English text.
+  const errorText = (err: unknown) => {
+    const key = err instanceof ApiError ? errorKey(err.code) : null;
+    return key ? t(key) : (err as Error).message;
+  };
 
   const { data, loading, error, refetch } = useApi(() => fetchEvents(filters), [filters]);
 
@@ -36,18 +44,12 @@ const Events: React.FC = () => {
   const send = async (kind: 'good' | 'bad') => {
     setSending(true);
     try {
-      const res: AcceptedResponse = kind === 'good' ? await sendTestEvent() : await sendBadEvent();
+      const res: AcceptedResponse = kind === 'good' ? await sendTestEvent(lang) : await sendBadEvent();
       const id = res.event_id.slice(0, 8);
-      show({
-        kind: 'success',
-        text:
-          kind === 'good'
-            ? `Event ${id} accepted (202). It will appear in the list below.`
-            : `Bad event ${id} accepted (202). Postgres will reject it, so watch the Dead Letters page.`,
-      });
+      show({ kind: 'success', text: t(kind === 'good' ? 'events.accepted' : 'events.badAccepted', { id }) });
       setTimeout(refetch, RELOAD_AFTER_MS);
     } catch (err) {
-      show({ kind: 'error', text: `Send failed: ${(err as Error).message}` });
+      show({ kind: 'error', text: t('events.sendFailed', { message: errorText(err) }) });
     } finally {
       setSending(false);
     }
@@ -56,13 +58,13 @@ const Events: React.FC = () => {
   return (
     <div className="page">
       <div className="page-header-row">
-        <h2 className="page-title">Events</h2>
+        <h2 className="page-title">{t('nav.events')}</h2>
         <div className="button-row">
           <button className="btn btn--primary" disabled={sending} onClick={() => send('good')}>
-            <Send size={14} /> Send test event
+            <Send size={14} /> {t('events.sendTest')}
           </button>
           <button className="btn btn--danger" disabled={sending} onClick={() => send('bad')}>
-            <AlertTriangle size={14} /> Send bad event
+            <AlertTriangle size={14} /> {t('events.sendBad')}
           </button>
         </div>
       </div>
@@ -76,7 +78,7 @@ const Events: React.FC = () => {
       ) : (
         <>
           <div className="table-info">
-            Showing {data?.events.length ?? 0} of {total} events
+            {t('events.showing', { shown: data?.events.length ?? 0, total })}
           </div>
           <EventTable events={data?.events ?? []} />
 
@@ -87,17 +89,17 @@ const Events: React.FC = () => {
                 disabled={currentPage <= 1}
                 onClick={() => goPage(currentPage - 1)}
               >
-                <ChevronLeft size={16} /> Prev
+                <ChevronLeft size={16} /> {t('common.prev')}
               </button>
               <span className="pagination-info">
-                Page {currentPage} of {totalPages}
+                {t('common.page', { page: currentPage, pages: totalPages })}
               </span>
               <button
                 className="btn btn--ghost"
                 disabled={currentPage >= totalPages}
                 onClick={() => goPage(currentPage + 1)}
               >
-                Next <ChevronRight size={16} />
+                {t('common.next')} <ChevronRight size={16} />
               </button>
             </div>
           )}

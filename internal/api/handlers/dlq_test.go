@@ -80,4 +80,9 @@ func TestDLQList_StoreErrorReturns500(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("expected 500, got %d", rec.Code)
 	}
+	var body map[string]string
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["code"] != CodeInternal || body["error"] == "" {
+		t.Errorf("expected error and code %q, got %v", CodeInternal, body)
+	}
 }

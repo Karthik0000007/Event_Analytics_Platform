@@ -10,13 +10,9 @@ Go で作ったイベント収集のパイプラインです。クライアン�
 
 すべてのサービスは一つのコマンドで起動します。データベースを止めるデモで、イベントが一件もなくならないことを何度でも確認できます。
 
-![ダッシュボード](docs/dashboard.png)
+![ダッシュボード（日本語の画面）](docs/dashboard.ja.png)
 
 ![デッドレターのページ](docs/dlq.png)
-
-![データベース障害のデモ](docs/outage-demo.gif)
-
-> スクリーンショットと GIF について：何を撮るかは [docs/README.md](docs/README.md) を見てください。
 
 ---
 
@@ -35,6 +31,11 @@ docker compose up --build
 | ダッシュボード | http://localhost:3000 |
 | API | http://localhost:8080 |
 | Liveness / Readiness | http://localhost:8080/healthz, http://localhost:8080/readyz |
+| Postgres（psql や GUI ツール用） | `localhost:15432`、ユーザー `events_user`、パスワード `events_password` |
+
+ポートはすべて `127.0.0.1` だけに公開します。Postgres はホストの 5432 ではなく 15432 を使うので、パソコンですでに Postgres が動いていても起動できます。
+
+ポートが使われているときは、`API_PORT=18080 WEB_PORT=13000 docker compose up --build` のように変えられます。`KAFKA_PORT` と `POSTGRES_PORT` も同じです。そのときは、スクリプトにも新しい API のアドレスを渡してください：`API_URL=http://localhost:18080`
 
 イベントを一つ送ります。
 
@@ -50,7 +51,13 @@ Postgres に保存されたか確認します。
 docker compose exec postgres psql -U events_user -d events_db -c "SELECT * FROM events;"
 ```
 
-ダッシュボードで **Events** を開いて、**Send test event** か **Send bad event** を押してください。bad event は、数秒で **Dead Letters** のページに表示されます。
+ダッシュボードで **イベント** を開いて、**テストイベントを送信** か **不正なイベントを送信** を押してください。不正なイベントは、数秒で **デッドレター** のページに表示されます。
+
+ダッシュボードは日本語と英語に対応しています。ブラウザの言語に合わせて表示され、上のバーの **EN / 日本語** で切り替えられます（選んだ言語は保存されます）。日本語のときは、**テストイベントを送信** で `購入` イベント（ペイロード `{"商品":"抹茶ラテ","店舗":"渋谷","金額":580}`）を送るので、日本語が Kafka と Postgres を通って、そのまま戻ってくることを確認できます。日付は `2026/12/10 18:56` の形で表示されます。
+
+ダッシュボードに日本語のデモデータを入れるには、`node scripts/seed-japanese-demo.mjs` を実行します（Node.js 20 以上、パッケージは不要）。5 つの日本語の種別（閲覧、カート追加、購入、会員登録、レビュー投稿）のイベントを 29 件、API から送って、保存されるまで待ちます。日本語のデータだけにしたいときは、先に `docker compose down -v && docker compose up -d` で空のデータベースから始めてください。`docs/dashboard.ja.png` はこの方法で撮りました。
+
+コマンドラインで日本語のデータを使ってシステム全体を確認するには、`bash scripts/e2e-smoke.sh` を実行します（`curl` と `jq` が必要）。`購入` / `抹茶ラテ` を送って、保存されるのを待って比べます。Shift_JIS のボディが拒否されることも確認して、`PASS` と表示します。
 
 `docker compose down` で、すべて止まります。データベースのボリュームも消したいときは、`-v` を付けます。
 
@@ -88,17 +95,29 @@ flowchart LR
 
 | メソッドとパス | 説明 | ステータスコード |
 |---|---|---|
-| `POST /v1/events` | イベントを一つ受け取ります。ボディ：`event_id`（UUID）、`event_type`（1〜64 文字）、`payload`（どんな JSON でもよい、なくてもよい）。ボディは最大 64 KB です。 | `202` Kafka に保存した、`400` 入力が正しくない、`413` ボディが大きすぎる、`503` Kafka が使えない |
-| `GET /v1/events` | イベントの一覧。クエリ：`type`、`from`、`to`（RFC 3339）、`limit`（最大 200）、`offset` | `200`、`500` |
+| `POST /v1/events` | イベントを一つ受け取ります。ボディ：`event_id`（UUID）、`event_type`（1〜64 文字）、`payload`（どんな JSON でもよい、なくてもよい）。ボディは UTF-8 で、最大 64 KB です。 | `202` Kafka に保存した、`400` 入力が正しくない、または UTF-8 ではない、`413` ボディが大きすぎる、`503` Kafka が使えない |
+| `GET /v1/events` | イベントの一覧。クエリ：`type`（`event_type` と同じく正規化）、`from`、`to`（RFC 3339）、`limit`（最大 200）、`offset` | `200`、`500` |
 | `GET /v1/events/{id}` | イベントを一つ | `200`、`400` id が UUID ではない、`404`、`500` |
-| `GET /v1/analytics/summary` | イベントの合計、今日の数、種類の数、上位 5 つの種類 | `200`、`500` |
+| `GET /v1/analytics/summary` | イベントの合計、今日の数、種類の数、上位 5 つの種類、`timezone`。「今日」は、データベースの UTC ではなく、`APP_TIMEZONE`（デフォルト `Asia/Tokyo`）の 0 時から数えます。 | `200`、`500` |
 | `GET /v1/analytics/types` | 種類ごとのイベント数 | `200`、`500` |
 | `GET /v1/analytics/timeline?hours=24` | 1 時間ごとのイベント数（1〜720 時間）。1 時間に一つの点があり、イベントがない時間は 0 です。 | `200`、`500` |
 | `GET /v1/dlq?limit=50&offset=0` | デッドレターの一覧。新しい順です（limit は最大 100）。 | `200`、`500` |
 | `GET /healthz` | Liveness：プロセスが動いている | `200` |
 | `GET /readyz` | Readiness：Postgres が ping に答える | `200`、`503` |
 
-エラーは JSON で返します。例：`{"error": "event_type must be at most 64 characters"}`
+エラーは、英語のメッセージと変わらないコードを JSON で返します。例：`{"error": "event_type must be at most 64 characters", "code": "event_type_too_long"}`。メッセージは変わることがあるので、クライアントは `code` を見てください。ダッシュボードは、知っているコードには日本語のメッセージを表示します。
+
+| コード | いつ |
+|---|---|
+| `invalid_json`、`multiple_json_values` | ボディが一つの JSON オブジェクトではない |
+| `body_not_utf8` | ボディが UTF-8 ではない（Shift_JIS や EUC-JP など）。文字化けしたまま保存せず、拒否します。 |
+| `body_too_large` | ボディが 64 KB を超えた |
+| `event_id_required`、`event_id_invalid` | `event_id` がない、または UUID ではない |
+| `event_type_required`、`event_type_too_long` | `event_type` が空、または 64 文字を超えた |
+| `queue_unavailable` | Kafka がイベントを受け取れなかった（`503`） |
+| `invalid_id`、`not_found`、`internal_error` | 読み取りのエンドポイント |
+
+**日本語の入力。** `event_type` は、チェックの前に前後の空白を取って、Unicode NFKC で正規化します。だから、全角と半角は同じ種類になります。`ｃｌｉｃｋ` は `click`、`ｸﾘｯｸ` は `クリック` として保存されます。64 文字の上限はバイトではなく文字で数えるので、漢字 64 文字も受け付けます。空白だけ（全角スペース `　` も含む）の種類は拒否します。ペイロードは送られたとおりに保存します。
 
 ---
 
@@ -141,7 +160,7 @@ flowchart LR
 
 ## 障害デモ：データベースを止める
 
-サービスが動いている状態（`docker compose up --build -d`）で、次を実行します。
+サービスが動いている状態（`docker compose up --build -d`）で、次を実行します。`API_PORT` を変えたときは、API のアドレスを `API_URL=...`（bash）か `-ApiUrl ...`（PowerShell）で渡してください。
 
 ```powershell
 # Windows PowerShell
@@ -187,24 +206,39 @@ go vet ./...
 go test ./...       # Linux や macOS では -race も付けられます（cgo が必要）
 ```
 
-テストは **52 個のテスト関数（テーブル駆動のサブテストを入れると 71 回の実行）** で、すべて成功します。Kafka も Postgres も必要ありません。コンシューマーのロジックは、フェイク（にせもの）を相手に動きます。
+Go のテストは **60 個のテスト関数（テーブル駆動のサブテストを入れると 84 回の実行）** で、すべて成功します。データベースが必要なのは一つだけです。`TestIntegration_CountTodayUsesTokyoMidnight` は `TEST_DATABASE_URL` が設定されているとき（CI では設定されています）に動き、ないときはスキップされます。ほかのテストは、Kafka も Postgres も使わず、フェイク（にせもの）を相手に動きます。
 
 | パッケージ | テスト数 | 何をテストするか |
 |---|---|---|
-| `internal/messaging` | 34 | SQLSTATE コードを含むエラーの分類、リトライとバックオフ、DLQ のエンベロープ、本物の `Processor` を使った 11 の障害シナリオ（ポイズンピル、一時的なエラーからの回復、リトライの使い切り、永続的なエラー、データベース障害での一時停止、DLQ への書き込み失敗、リトライ中のシャットダウン） |
-| `internal/api/handlers` | 7（+12 サブテスト） | 入力チェックの表、Kafka が止まっているときの 503、`GET /v1/dlq` のページング |
-| `internal/storage` | 3（+5 サブテスト） | デッドレターのクエリ作成、ページングの上限、冪等な INSERT の SQL |
-| `cmd/dlq-recorder` | 4 | DLQ のエンベロープからテーブルの行への変換、読めないエンベロープ、Postgres が受け付けない文字の掃除 |
+| `internal/messaging` | 35 | SQLSTATE コードを含むエラーの分類、リトライとバックオフ、DLQ のエンベロープ、本物の `Processor` を使った 11 の障害シナリオ（ポイズンピル、一時的なエラーからの回復、リトライの使い切り、永続的なエラー、データベース障害での一時停止、DLQ への書き込み失敗、リトライ中のシャットダウン）、日本語のイベントが 1 バイトも変わらずに保存されること |
+| `internal/api/handlers` | 9（+17 サブテスト） | エラーコード付きの入力チェックの表（Shift_JIS のボディ、日本語 64 文字と 65 文字、全角スペースを含む）、NFKC の正規化、日本語のペイロードが変わらないこと、Kafka が止まっているときの 503、`GET /v1/dlq` のページング |
+| `internal/storage` | 5（+5 サブテスト） | デッドレターのクエリ作成、ページングの上限、冪等な INSERT の SQL、「今日」の SQL がアプリのタイムゾーンを使うこと、Postgres の統合テスト（日本時間 1:00 のイベントが `Asia/Tokyo` で今日に数えられる） |
+| `cmd/dlq-recorder` | 5 | DLQ のエンベロープからテーブルの行への変換、読めないエンベロープ、Postgres が受け付けない文字の掃除、日本語の文字が変わらないこと |
+| `internal/config` | 2 | `APP_TIMEZONE` のデフォルト、データベースのポートのデフォルト |
 | `internal/health` | 2（+2 サブテスト） | Liveness、データベースが動いているときと止まっているときの Readiness |
 | `internal/logging` | 2 | 一行に一つの JSON |
 
-フロントエンドには単体テストがありません。CI は `npm run build` で型チェックとビルドをします。
+動いているシステムを相手に統合テストを実行するには：
 
-CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は、push と pull request のたびに動きます。gofmt のチェック、`go vet`、`go test -race`、web のビルドをします。
+```bash
+TEST_DATABASE_URL="postgres://events_user:events_password@localhost:15432/events_db?sslmode=disable" \
+  go test ./internal/storage -run Integration -v
+```
+
+テストは自分用のスキーマを作って最後に消すので、保存されているイベントには影響しません。
+
+ダッシュボードには **20 個の Vitest のテスト** があります（`cd web && npm test -- --run`）。`TZ=Asia/Tokyo` で動き、英語と日本語のメッセージのキーが同じで空の値がないこと、両方の言語の日付の形（`2026/12/10 18:56`、`3分前`）、グラフのラベルの省略と「その他」へのまとめ、モックの API を使った日本語のダッシュボードの表示をテストします。
+
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）は、push と pull request のたびに動きます。
+- Go：gofmt のチェック、`go vet`、PostgreSQL のサービスを使った `go test -race`
+- Web：Vitest のテストと `npm run build`
+- エンドツーエンド：`docker compose up -d --build` のあとで `scripts/e2e-smoke.sh`
 
 ---
 
 ## Go のコードを Docker なしで動かす（ローカル開発）
+
+必要なもの：Go 1.25 以上（`go.mod` は `go 1.25.7`、Docker のビルドは `golang:1.25-alpine`）と Node.js 20 以上
 
 ```bash
 docker compose up -d kafka kafka-init postgres migrate   # インフラだけ起動
@@ -214,7 +248,7 @@ KAFKA_GROUP_ID=dlq-recorder-group go run ./cmd/dlq-recorder   # ターミナル 
 cd web && npm install && npm run dev                     # ターミナル 4、http://localhost:3000
 ```
 
-デフォルトの接続先は `localhost:9093`（Kafka）と `localhost:5432`（Postgres）です。
+デフォルトの接続先は、compose ファイルが公開するホストのポート `localhost:9093`（Kafka）と `localhost:15432`（Postgres）です。
 
 | 環境変数 | デフォルト | 使うもの |
 |---|---|---|
@@ -225,7 +259,17 @@ cd web && npm install && npm run dev                     # ターミナル 4、h
 | `KAFKA_DLQ_TOPIC` | `events.dlq` | コンシューマー、recorder |
 | `KAFKA_GROUP_ID` | `event-consumer-group` | コンシューマー、recorder（recorder では `dlq-recorder-group` を使う） |
 | `MAX_RETRIES` | `5` | コンシューマー |
-| `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` | `localhost`、`5432`、`events_user`、`events_password`、`events_db` | API、コンシューマー、recorder |
+| `APP_TIMEZONE` | `Asia/Tokyo` | API：「今日」が始まる IANA のタイムゾーン。名前が正しくないと、API は起動時に終了します。 |
+| `DB_HOST`、`DB_PORT`、`DB_USER`、`DB_PASSWORD`、`DB_NAME` | `localhost`、`15432`、`events_user`、`events_password`、`events_db` | API、コンシューマー、recorder |
+
+次の環境変数は、`docker-compose.yml` のホスト側のポートだけを変えます。
+
+| 環境変数 | デフォルト |
+|---|---|
+| `WEB_PORT` | `3000` |
+| `API_PORT` | `8080` |
+| `KAFKA_PORT` | `9093` |
+| `POSTGRES_PORT` | `15432` |
 
 シェルですでに設定されている環境変数は、デフォルトより優先されます。ほかのプロジェクトで `KAFKA_BROKERS=localhost:9092` を設定している場合は、`KAFKA_BROKERS=localhost:9093` を付けて実行してください。
 
@@ -270,11 +314,17 @@ internal/
   messaging/           プロデューサー、コンシューマー、DLQ プロデューサー、Processor、リトライ、エラーの分類
   storage/             PostgreSQL のクエリ（イベントとデッドレター）
 migrations/            SQL のマイグレーション（migrate サービスが適用）
-scripts/               データベース障害のデモ（PowerShell と bash）
-web/                   React + TypeScript + Vite のダッシュボード、Dockerfile、nginx.conf
+scripts/               データベース障害のデモ（PowerShell と bash）、エンドツーエンドのスモークテスト、日本語のデモデータ
+web/                   React + TypeScript + Vite のダッシュボード（日本語と英語、src/i18n）、Dockerfile、nginx.conf
 Dockerfile             すべての Go サービス用の一つのマルチステージイメージ（ビルド引数 SERVICE）
 docker-compose.yml     システム全体
 ```
+
+---
+
+## ライセンス
+
+[MIT](LICENSE)
 
 ---
 
@@ -292,3 +342,5 @@ docker-compose.yml     システム全体
 | 指数バックオフ | しすう バックオフ | リトライのたびに、待つ時間を 2 倍にすること（exponential backoff） |
 | 依存先 | いぞんさき | そのサービスが動くために必要なほかのサービス（dependency） |
 | 重複 | ちょうふく | 同じものが二つ以上あること（duplicate） |
+| 正規化 | せいきか | 書き方の違う同じ文字を、一つの形にそろえること。全角の `ｃｌｉｃｋ` を `click` にするなど（normalization） |
+| 文字化け | もじばけ | 文字コードが合わず、文字が読めない記号になること（mojibake） |
