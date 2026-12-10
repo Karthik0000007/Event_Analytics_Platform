@@ -10,10 +10,6 @@ An event ingestion pipeline written in Go. Clients send events over HTTP. The AP
 
 ![Dead letters page](docs/dlq.png)
 
-![Database outage demo](docs/outage-demo.gif)
-
-> Screenshot and GIF placeholders: see [docs/README.md](docs/README.md) for what to capture.
-
 ---
 
 ## Quick start
@@ -31,6 +27,11 @@ The first build takes a few minutes. When it is ready:
 | Dashboard | http://localhost:3000 |
 | API | http://localhost:8080 |
 | Liveness / readiness | http://localhost:8080/healthz, http://localhost:8080/readyz |
+| Postgres (for psql or GUI tools) | `localhost:15432`, user `events_user`, password `events_password` |
+
+Every port is bound to `127.0.0.1` only. Postgres uses host port 15432, not 5432, so a Postgres already running on your machine does not block startup.
+
+Port in use? Run `API_PORT=18080 WEB_PORT=13000 docker compose up --build`. `KAFKA_PORT` and `POSTGRES_PORT` work the same way. The scripts then need the new API address: `API_URL=http://localhost:18080`.
 
 Send an event:
 
@@ -47,6 +48,12 @@ docker compose exec postgres psql -U events_user -d events_db -c "SELECT * FROM 
 ```
 
 In the dashboard, open **Events** and press **Send test event** or **Send bad event**. The bad event appears on the **Dead Letters** page within a few seconds.
+
+The dashboard is in English and Japanese. It follows the browser language, and the **EN / 日本語** switch in the top bar changes it (the choice is saved). In Japanese, **テストイベントを送信** sends a `購入` event with the payload `{"商品":"抹茶ラテ","店舗":"渋谷","金額":580}`, so you can see Japanese text go through Kafka and Postgres and back. Dates are shown as `2026/12/10 18:56` in Japanese.
+
+To fill the dashboard with Japanese demo data, run `node scripts/seed-japanese-demo.mjs` (Node.js 20 or newer, no packages). It sends 29 events of 5 Japanese types (閲覧, カート追加, 購入, 会員登録, レビュー投稿) through the API and waits until they are stored. For Japanese data only, start from an empty database with `docker compose down -v && docker compose up -d` first. `docs/dashboard.ja.png` was taken this way.
+
+To check the whole stack with Japanese data from the command line, run `bash scripts/e2e-smoke.sh` (needs `curl` and `jq`). It sends `購入` / `抹茶ラテ`, waits until the event is stored, compares it, checks that a Shift_JIS body is rejected, and prints `PASS`.
 
 Stop everything with `docker compose down` (add `-v` to delete the database volume).
 
@@ -84,17 +91,29 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Method and path | Description | Status codes |
 |---|---|---|
-| `POST /v1/events` | Accept one event. Body: `event_id` (UUID), `event_type` (1 to 64 chars), `payload` (any JSON, optional). Max body 64 KB. | `202` stored in Kafka, `400` invalid input, `413` body too large, `503` Kafka unavailable |
-| `GET /v1/events` | List events. Query: `type`, `from`, `to` (RFC 3339), `limit` (max 200), `offset` | `200`, `500` |
+| `POST /v1/events` | Accept one event. Body: `event_id` (UUID), `event_type` (1 to 64 characters), `payload` (any JSON, optional). The body must be UTF-8 and at most 64 KB. | `202` stored in Kafka, `400` invalid input or not UTF-8, `413` body too large, `503` Kafka unavailable |
+| `GET /v1/events` | List events. Query: `type` (normalized like `event_type`), `from`, `to` (RFC 3339), `limit` (max 200), `offset` | `200`, `500` |
 | `GET /v1/events/{id}` | One event | `200`, `400` id is not a UUID, `404`, `500` |
-| `GET /v1/analytics/summary` | Total events, events today, distinct types, top 5 types | `200`, `500` |
+| `GET /v1/analytics/summary` | Total events, events today, distinct types, top 5 types, and `timezone`. "Today" starts at midnight in `APP_TIMEZONE` (default `Asia/Tokyo`), not in the database's UTC. | `200`, `500` |
 | `GET /v1/analytics/types` | Event count per type | `200`, `500` |
 | `GET /v1/analytics/timeline?hours=24` | Events per hour (1 to 720 hours), one point per hour, 0 for hours without events | `200`, `500` |
 | `GET /v1/dlq?limit=50&offset=0` | Dead letters, newest first (limit max 100) | `200`, `500` |
 | `GET /healthz` | Liveness: the process is up | `200` |
 | `GET /readyz` | Readiness: Postgres answers a ping | `200`, `503` |
 
-Errors are JSON: `{"error": "event_type must be at most 64 characters"}`.
+Errors are JSON with an English message and a stable code: `{"error": "event_type must be at most 64 characters", "code": "event_type_too_long"}`. The message may change; clients should key on `code`. The dashboard shows a Japanese message for known codes.
+
+| Code | When |
+|---|---|
+| `invalid_json`, `multiple_json_values` | The body is not one JSON object |
+| `body_not_utf8` | The body is not UTF-8, for example Shift_JIS or EUC-JP. It is rejected instead of being stored as mojibake. |
+| `body_too_large` | The body is over 64 KB |
+| `event_id_required`, `event_id_invalid` | `event_id` is missing or not a UUID |
+| `event_type_required`, `event_type_too_long` | `event_type` is blank or over 64 characters |
+| `queue_unavailable` | Kafka did not acknowledge the event (`503`) |
+| `invalid_id`, `not_found`, `internal_error` | Read endpoints |
+
+**Japanese input.** `event_type` is trimmed and normalized with Unicode NFKC before it is checked, so full-width and half-width forms become one type: `ｃｌｉｃｋ` is stored as `click`, and `ｸﾘｯｸ` as `クリック`. The 64-character limit counts characters, not bytes, so 64 kanji are accepted. A type made only of spaces, including the full-width space `　`, is rejected. Payloads are stored as sent.
 
 ---
 
@@ -137,7 +156,7 @@ The consumer decides per failure whether to retry. Order of checks in `messaging
 
 ## Failure demo: stop the database
 
-With the stack running (`docker compose up --build -d`):
+With the stack running (`docker compose up --build -d`). If you changed `API_PORT`, pass the API address with `API_URL=...` (bash) or `-ApiUrl ...` (PowerShell).
 
 ```powershell
 # Windows PowerShell
@@ -183,24 +202,39 @@ go vet ./...
 go test ./...       # add -race on Linux or macOS (needs cgo)
 ```
 
-The suite has **52 test functions (71 test runs including table-driven subtests)**. All pass. None of them needs Kafka or Postgres: the consumer logic runs against fakes.
+The Go suite has **60 test functions (84 test runs including table-driven subtests)**. All pass. Only one needs a database: `TestIntegration_CountTodayUsesTokyoMidnight` runs when `TEST_DATABASE_URL` is set (CI sets it) and is skipped otherwise. Everything else runs against fakes, without Kafka or Postgres.
 
 | Package | Tests | What they cover |
 |---|---|---|
-| `internal/messaging` | 34 | Error classification incl. SQLSTATE codes, retry and backoff, DLQ envelope, 11 failure-injection scenarios on the real `Processor` (poison pill, transient recovery, retries used up, permanent error, database outage pause, DLQ write failure, shutdown mid-retry) |
-| `internal/api/handlers` | 7 (+12 subtests) | Input validation table, 503 when Kafka is down, `GET /v1/dlq` paging |
-| `internal/storage` | 3 (+5 subtests) | Dead-letter query building, paging limits, idempotent insert SQL |
-| `cmd/dlq-recorder` | 4 | DLQ envelope to table row, unreadable envelopes, cleaning text Postgres rejects |
+| `internal/messaging` | 35 | Error classification incl. SQLSTATE codes, retry and backoff, DLQ envelope, 11 failure-injection scenarios on the real `Processor` (poison pill, transient recovery, retries used up, permanent error, database outage pause, DLQ write failure, shutdown mid-retry), a Japanese event stored byte for byte |
+| `internal/api/handlers` | 9 (+17 subtests) | Input validation table with error codes (incl. Shift_JIS body, 64 and 65 Japanese characters, full-width space), NFKC normalization, Japanese payload unchanged, 503 when Kafka is down, `GET /v1/dlq` paging |
+| `internal/storage` | 5 (+5 subtests) | Dead-letter query building, paging limits, idempotent insert SQL, "today" SQL uses the app time zone, and the Postgres integration test: an event at 01:00 JST counts as today in `Asia/Tokyo` |
+| `cmd/dlq-recorder` | 5 | DLQ envelope to table row, unreadable envelopes, cleaning text Postgres rejects, Japanese text left unchanged |
+| `internal/config` | 2 | `APP_TIMEZONE` default, default database port |
 | `internal/health` | 2 (+2 subtests) | Liveness, readiness with database up and down |
 | `internal/logging` | 2 | One JSON object per line |
 
-The frontend has no unit tests. CI type-checks and builds it with `npm run build`.
+Run the integration test against the running stack:
 
-CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request: gofmt check, `go vet`, `go test -race`, and the web build.
+```bash
+TEST_DATABASE_URL="postgres://events_user:events_password@localhost:15432/events_db?sslmode=disable" \
+  go test ./internal/storage -run Integration -v
+```
+
+It creates and drops its own schema, so it does not touch your events.
+
+The dashboard has **20 Vitest tests** (`cd web && npm test -- --run`). They run with `TZ=Asia/Tokyo` and cover: the English and Japanese message sets have the same keys and no empty values, date formats in both languages (`2026/12/10 18:56`, `3分前`), chart label truncation and "Other" grouping, and the Dashboard rendered in Japanese with a mocked API.
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push and pull request:
+- Go: gofmt check, `go vet`, and `go test -race` with a PostgreSQL service.
+- Web: the Vitest tests and `npm run build`.
+- End to end: `docker compose up -d --build`, then `scripts/e2e-smoke.sh`.
 
 ---
 
 ## Local development without Docker for the Go code
+
+Requirements: Go 1.25 or newer (`go.mod` says `go 1.25.7`; the Docker build uses `golang:1.25-alpine`) and Node.js 20 or newer.
 
 ```bash
 docker compose up -d kafka kafka-init postgres migrate   # infrastructure only
@@ -210,7 +244,7 @@ KAFKA_GROUP_ID=dlq-recorder-group go run ./cmd/dlq-recorder   # terminal 3
 cd web && npm install && npm run dev                     # terminal 4, http://localhost:3000
 ```
 
-The defaults point at `localhost:9093` (Kafka) and `localhost:5432` (Postgres).
+The defaults point at `localhost:9093` (Kafka) and `localhost:15432` (Postgres), the host ports the compose file publishes.
 
 | Variable | Default | Used by |
 |---|---|---|
@@ -221,7 +255,17 @@ The defaults point at `localhost:9093` (Kafka) and `localhost:5432` (Postgres).
 | `KAFKA_DLQ_TOPIC` | `events.dlq` | consumer, recorder |
 | `KAFKA_GROUP_ID` | `event-consumer-group` | consumer, recorder (use `dlq-recorder-group`) |
 | `MAX_RETRIES` | `5` | consumer |
-| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | `localhost`, `5432`, `events_user`, `events_password`, `events_db` | API, consumer, recorder |
+| `APP_TIMEZONE` | `Asia/Tokyo` | API: the IANA time zone where "today" starts. The API exits at startup if the name is invalid. |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | `localhost`, `15432`, `events_user`, `events_password`, `events_db` | API, consumer, recorder |
+
+These variables change only the host ports in `docker-compose.yml`:
+
+| Variable | Default |
+|---|---|
+| `WEB_PORT` | `3000` |
+| `API_PORT` | `8080` |
+| `KAFKA_PORT` | `9093` |
+| `POSTGRES_PORT` | `15432` |
 
 A variable already set in your shell wins over the default. If another project set `KAFKA_BROKERS=localhost:9092` on your machine, run with `KAFKA_BROKERS=localhost:9093`.
 
@@ -266,11 +310,17 @@ internal/
   messaging/           Producer, consumer, DLQ producer, Processor, retry, error classification
   storage/             PostgreSQL queries (events and dead letters)
 migrations/            SQL migrations, applied by the migrate service
-scripts/               Database outage demo (PowerShell and bash)
-web/                   React + TypeScript + Vite dashboard, Dockerfile, nginx.conf
+scripts/               Database outage demo (PowerShell and bash), end-to-end smoke test, Japanese demo data
+web/                   React + TypeScript + Vite dashboard (English and Japanese, src/i18n), Dockerfile, nginx.conf
 Dockerfile             One multi-stage image for all Go services (build arg SERVICE)
 docker-compose.yml     The whole stack
 ```
+
+---
+
+## License
+
+[MIT](LICENSE)
 
 ---
 
