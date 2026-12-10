@@ -13,6 +13,7 @@ import (
 
 	"github.com/Karthik0000007/Event_Analytics_Platform/internal/logging"
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -41,9 +42,9 @@ type Publisher interface {
 // 202 means Kafka has stored the event, so a crash after the response cannot lose it.
 func HandleEvent(publisher Publisher, logger *logging.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		req, status, msg := decodeEvent(w, r)
-		if status != 0 {
-			writeError(w, status, msg)
+		req, apiErr := decodeEvent(w, r)
+		if apiErr != nil {
+			writeError(w, apiErr.status, apiErr.code, apiErr.msg)
 			return
 		}
 
@@ -51,7 +52,7 @@ func HandleEvent(publisher Publisher, logger *logging.Logger) http.HandlerFunc {
 		defer cancel()
 		if err := publisher.Publish(ctx, req.EventID, req); err != nil {
 			logger.Error("kafka publish failed", map[string]any{"event_id": req.EventID, "error": err.Error()})
-			writeError(w, http.StatusServiceUnavailable, "event could not be queued, please retry")
+			writeError(w, http.StatusServiceUnavailable, CodeQueueUnavailable, "event could not be queued, please retry")
 			return
 		}
 
@@ -62,44 +63,69 @@ func HandleEvent(publisher Publisher, logger *logging.Logger) http.HandlerFunc {
 	}
 }
 
-// decodeEvent reads and validates the body. A non-zero status means the
-// request is invalid and msg explains why.
-func decodeEvent(w http.ResponseWriter, r *http.Request) (EventRequest, int, string) {
-	var req EventRequest
-	body := http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	dec := json.NewDecoder(body)
+// NormalizeType trims an event_type and applies Unicode NFKC, so full-width and
+// half-width forms of the same name become one type: "ｃｌｉｃｋ" is "click",
+// "ｸﾘｯｸ" is "クリック".
+func NormalizeType(s string) string {
+	return strings.TrimSpace(norm.NFKC.String(s))
+}
 
-	if err := dec.Decode(&req); err != nil {
+// readBody reads the size-limited body and rejects anything that is not UTF-8.
+// json.Decoder would silently turn Shift_JIS bytes into U+FFFD, so the event
+// would be stored as mojibake; rejecting it gives the client a clear 400 instead.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, *apiError) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			return req, http.StatusRequestEntityTooLarge, "request body must be at most 64 KB"
+			return nil, &apiError{http.StatusRequestEntityTooLarge, CodeBodyTooLarge, "request body must be at most 64 KB"}
 		}
-		return req, http.StatusBadRequest, "request body must be valid JSON"
+		return nil, &apiError{http.StatusBadRequest, CodeInvalidJSON, "request body could not be read"}
 	}
-	if dec.Decode(&struct{}{}) != io.EOF {
-		return req, http.StatusBadRequest, "request body must contain a single JSON object"
+	if !utf8.Valid(raw) {
+		return nil, &apiError{http.StatusBadRequest, CodeBodyNotUTF8, "request body must be UTF-8 (Shift_JIS and EUC-JP are not supported)"}
+	}
+	return raw, nil
+}
+
+// decodeEvent reads, normalizes and validates the body.
+// A non-nil apiError means the request is invalid.
+func decodeEvent(w http.ResponseWriter, r *http.Request) (EventRequest, *apiError) {
+	var req EventRequest
+	raw, apiErr := readBody(w, r)
+	if apiErr != nil {
+		return req, apiErr
 	}
 
-	if status, msg := validateEvent(req); status != 0 {
-		return req, status, msg
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := dec.Decode(&req); err != nil {
+		return req, &apiError{http.StatusBadRequest, CodeInvalidJSON, "request body must be valid JSON"}
+	}
+	if dec.Decode(&struct{}{}) != io.EOF {
+		return req, &apiError{http.StatusBadRequest, CodeMultipleJSONValues, "request body must contain a single JSON object"}
+	}
+
+	req.Type = NormalizeType(req.Type)
+	if apiErr := validateEvent(req); apiErr != nil {
+		return req, apiErr
 	}
 	if len(req.Payload) == 0 || bytes.Equal(req.Payload, []byte("null")) {
 		req.Payload = json.RawMessage("{}")
 	}
-	return req, 0, ""
+	return req, nil
 }
 
-// validateEvent checks the required fields.
-func validateEvent(req EventRequest) (int, string) {
+// validateEvent checks the required fields. req.Type is already normalized.
+func validateEvent(req EventRequest) *apiError {
 	switch {
 	case strings.TrimSpace(req.EventID) == "":
-		return http.StatusBadRequest, "event_id is required"
+		return &apiError{http.StatusBadRequest, CodeEventIDRequired, "event_id is required"}
 	case uuid.Validate(req.EventID) != nil:
-		return http.StatusBadRequest, "event_id must be a UUID"
-	case strings.TrimSpace(req.Type) == "":
-		return http.StatusBadRequest, "event_type is required"
+		return &apiError{http.StatusBadRequest, CodeEventIDInvalid, "event_id must be a UUID"}
+	case req.Type == "":
+		return &apiError{http.StatusBadRequest, CodeEventTypeRequired, "event_type is required"}
 	case utf8.RuneCountInString(req.Type) > MaxEventTypeLen:
-		return http.StatusBadRequest, "event_type must be at most 64 characters"
+		return &apiError{http.StatusBadRequest, CodeEventTypeTooLong, "event_type must be at most 64 characters"}
 	}
-	return 0, ""
+	return nil
 }

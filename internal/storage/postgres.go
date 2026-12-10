@@ -123,18 +123,39 @@ type Summary struct {
 	TodayEvents int      `json:"today_events"`
 	EventTypes  int      `json:"event_types"`
 	TopTypes    []string `json:"top_types"`
+	Timezone    string   `json:"timezone"` // the zone "today" is counted in
 }
 
-// GetSummary returns aggregate statistics.
-func (db *DB) GetSummary(ctx context.Context) (*Summary, error) {
-	s := &Summary{}
+// todaySQL counts events since midnight in time zone $1 (for example Asia/Tokyo).
+// $2 is "now". Postgres runs in UTC, so CURRENT_DATE would start the day at
+// 09:00 in Japan. "now AT TIME ZONE $1" gives the local wall-clock time,
+// date_trunc cuts it to local midnight, and the second AT TIME ZONE turns that
+// back into an absolute timestamp.
+const todaySQL = `
+	SELECT COUNT(*) FROM events
+	WHERE received_at >= (date_trunc('day', $2::timestamptz AT TIME ZONE $1) AT TIME ZONE $1)`
+
+// countToday counts events since local midnight in tz, as seen at now.
+func (db *DB) countToday(ctx context.Context, tz string, now time.Time) (int, error) {
+	var n int
+	if err := db.conn.QueryRowContext(ctx, todaySQL, tz, now).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count today: %w", err)
+	}
+	return n, nil
+}
+
+// GetSummary returns aggregate statistics. "Today" starts at midnight in tz.
+func (db *DB) GetSummary(ctx context.Context, tz string) (*Summary, error) {
+	s := &Summary{Timezone: tz}
 
 	if err := db.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM events").Scan(&s.TotalEvents); err != nil {
 		return nil, fmt.Errorf("count total: %w", err)
 	}
-	if err := db.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM events WHERE received_at >= CURRENT_DATE").Scan(&s.TodayEvents); err != nil {
-		return nil, fmt.Errorf("count today: %w", err)
+	today, err := db.countToday(ctx, tz, time.Now())
+	if err != nil {
+		return nil, err
 	}
+	s.TodayEvents = today
 	if err := db.conn.QueryRowContext(ctx, "SELECT COUNT(DISTINCT event_type) FROM events").Scan(&s.EventTypes); err != nil {
 		return nil, fmt.Errorf("count types: %w", err)
 	}

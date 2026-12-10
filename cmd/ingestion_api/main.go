@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the alpine runtime image has no zoneinfo; embed it so Asia/Tokyo loads
 
 	"github.com/Karthik0000007/Event_Analytics_Platform/internal/api"
 	"github.com/Karthik0000007/Event_Analytics_Platform/internal/config"
@@ -36,6 +37,10 @@ func run(cfg *config.Config, logger *logging.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if _, err := time.LoadLocation(cfg.AppTimezone); err != nil {
+		return fmt.Errorf("APP_TIMEZONE=%q is not a valid IANA time zone (example: Asia/Tokyo): %w", cfg.AppTimezone, err)
+	}
+
 	db, err := storage.New(cfg.DatabaseDSN)
 	if err != nil {
 		return fmt.Errorf("connect to postgres: %w", err)
@@ -44,13 +49,13 @@ func run(cfg *config.Config, logger *logging.Logger) error {
 
 	server := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           api.NewRouter(producer, db, logger),
+		Handler:           api.NewRouter(producer, db, logger, cfg.AppTimezone),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("listening", map[string]any{"port": cfg.Port, "topic": cfg.KafkaTopic})
+		logger.Info("listening", map[string]any{"port": cfg.Port, "topic": cfg.KafkaTopic, "timezone": cfg.AppTimezone})
 		serveErr <- server.ListenAndServe()
 	}()
 

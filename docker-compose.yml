@@ -118,6 +118,8 @@ services:
       <<: *backend-env
       SERVICE_NAME: ingestion-api
       PORT: "8080"
+      # "Today" in /v1/analytics/summary starts at midnight in this zone.
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Tokyo}
     ports:
       - "8080:8080"
     depends_on:

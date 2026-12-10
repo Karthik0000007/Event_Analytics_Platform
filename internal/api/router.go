@@ -12,8 +12,9 @@ import (
 )
 
 // NewRouter wires every route to its handler.
-// publisher sends accepted events to Kafka; db serves the read endpoints.
-func NewRouter(publisher handlers.Publisher, db *storage.DB, logger *logging.Logger) http.Handler {
+// publisher sends accepted events to Kafka; db serves the read endpoints;
+// tz is the time zone in which the analytics summary counts "today".
+func NewRouter(publisher handlers.Publisher, db *storage.DB, logger *logging.Logger, tz string) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -23,7 +24,7 @@ func NewRouter(publisher handlers.Publisher, db *storage.DB, logger *logging.Log
 	r.Get("/healthz", health.Liveness)
 	r.Get("/readyz", health.Readiness(db))
 
-	qh := &handlers.QueryHandlers{DB: db}
+	qh := &handlers.QueryHandlers{DB: db, TZ: tz}
 
 	r.Route("/v1", func(r chi.Router) {
 		// Write

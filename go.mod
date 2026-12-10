@@ -7,6 +7,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/lib/pq v1.11.2
 	github.com/segmentio/kafka-go v0.4.50
+	golang.org/x/text v0.23.0
 )
 
 require (
