@@ -29,6 +29,7 @@ export interface Summary {
   today_events: number;
   event_types: number;
   top_types: string[];
+  timezone: string; // IANA zone the API counts "today" in, e.g. Asia/Tokyo
 }
 
 export interface TypeCount {
