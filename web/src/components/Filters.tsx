@@ -1,6 +1,7 @@
 import React from 'react';
 import { Search, X } from 'lucide-react';
 import type { EventFilters } from '../types';
+import { useT } from '../i18n';
 
 interface FiltersProps {
   filters: EventFilters;
@@ -9,6 +10,7 @@ interface FiltersProps {
 }
 
 const Filters: React.FC<FiltersProps> = ({ filters, onChange, typeOptions }) => {
+  const { t } = useT();
   const update = (patch: Partial<EventFilters>) =>
     onChange({ ...filters, ...patch, offset: 0 });
 
@@ -20,12 +22,12 @@ const Filters: React.FC<FiltersProps> = ({ filters, onChange, typeOptions }) => 
     <div className="filters-bar">
       {/* Type selector */}
       <div className="filter-group">
-        <label>Type</label>
+        <label>{t('filters.type')}</label>
         <select
           value={filters.type ?? ''}
           onChange={(e) => update({ type: e.target.value || undefined })}
         >
-          <option value="">All types</option>
+          <option value="">{t('filters.allTypes')}</option>
           {typeOptions?.map((t) => (
             <option key={t} value={t}>
               {t}
@@ -36,7 +38,7 @@ const Filters: React.FC<FiltersProps> = ({ filters, onChange, typeOptions }) => 
 
       {/* Date range */}
       <div className="filter-group">
-        <label>From</label>
+        <label>{t('filters.from')}</label>
         <input
           type="datetime-local"
           value={filters.from?.slice(0, 16) ?? ''}
@@ -47,7 +49,7 @@ const Filters: React.FC<FiltersProps> = ({ filters, onChange, typeOptions }) => 
       </div>
 
       <div className="filter-group">
-        <label>To</label>
+        <label>{t('filters.to')}</label>
         <input
           type="datetime-local"
           value={filters.to?.slice(0, 16) ?? ''}
@@ -61,11 +63,11 @@ const Filters: React.FC<FiltersProps> = ({ filters, onChange, typeOptions }) => 
       <div className="filter-actions">
         {hasFilters && (
           <button className="btn btn--ghost" onClick={clear}>
-            <X size={14} /> Clear
+            <X size={14} /> {t('filters.clear')}
           </button>
         )}
         <button className="btn btn--primary" onClick={() => onChange(filters)}>
-          <Search size={14} /> Search
+          <Search size={14} /> {t('filters.search')}
         </button>
       </div>
     </div>

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import type { EventRecord } from '../types';
 import { formatDate, truncate } from '../utils/formatters';
+import { useT } from '../i18n';
 
 interface EventTableProps {
   events: EventRecord[];
@@ -11,6 +12,7 @@ interface EventTableProps {
 
 const EventTable: React.FC<EventTableProps> = ({ events, loading }) => {
   const navigate = useNavigate();
+  const { t, lang } = useT();
 
   if (loading) {
     return (
@@ -23,7 +25,7 @@ const EventTable: React.FC<EventTableProps> = ({ events, loading }) => {
   }
 
   if (events.length === 0) {
-    return <div className="empty-state">No events found.</div>;
+    return <div className="empty-state">{t('table.noEvents')}</div>;
   }
 
   return (
@@ -31,10 +33,10 @@ const EventTable: React.FC<EventTableProps> = ({ events, loading }) => {
       <table className="data-table">
         <thead>
           <tr>
-            <th>Event ID</th>
-            <th>Type</th>
-            <th>Payload</th>
-            <th>Received</th>
+            <th>{t('table.eventId')}</th>
+            <th>{t('table.type')}</th>
+            <th>{t('table.payload')}</th>
+            <th>{t('table.received')}</th>
             <th></th>
           </tr>
         </thead>
@@ -47,12 +49,12 @@ const EventTable: React.FC<EventTableProps> = ({ events, loading }) => {
             >
               <td className="mono">{evt.event_id.slice(0, 8)}…</td>
               <td>
-                <span className="type-badge">{evt.event_type}</span>
+                <span className="type-badge" title={evt.event_type}>{evt.event_type}</span>
               </td>
               <td className="mono dim">
                 {truncate(JSON.stringify(evt.payload), 60)}
               </td>
-              <td>{formatDate(evt.received_at)}</td>
+              <td>{formatDate(evt.received_at, lang)}</td>
               <td>
                 <ExternalLink size={14} />
               </td>
