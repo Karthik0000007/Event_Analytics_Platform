@@ -12,3 +12,13 @@ func TestLoad_TimezoneDefaultsToTokyo(t *testing.T) {
 		t.Errorf("AppTimezone: want UTC from env, got %q", got)
 	}
 }
+
+func TestLoad_DefaultDBPortMatchesComposeHostPort(t *testing.T) {
+	for _, k := range []string{"DB_USER", "DB_PASSWORD", "DB_HOST", "DB_PORT", "DB_NAME"} {
+		t.Setenv(k, "")
+	}
+	want := "postgres://events_user:events_password@localhost:15432/events_db?sslmode=disable"
+	if got := Load().DatabaseDSN; got != want {
+		t.Errorf("DatabaseDSN:\n got %s\nwant %s", got, want)
+	}
+}

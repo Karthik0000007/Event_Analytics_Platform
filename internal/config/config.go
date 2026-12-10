@@ -39,7 +39,7 @@ func Load() *Config {
 			getEnv("DB_USER", "events_user"),
 			getEnv("DB_PASSWORD", "events_password"),
 			getEnv("DB_HOST", "localhost"),
-			getEnv("DB_PORT", "5432"),
+			getEnv("DB_PORT", "15432"),
 			getEnv("DB_NAME", "events_db"),
 		),
 	}
